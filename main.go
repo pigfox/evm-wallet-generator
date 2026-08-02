@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 
 	"github.com/btcsuite/btcd/btcutil/hdkeychain"
@@ -56,25 +55,11 @@ func main() {
 		return
 	}
 
-	if err := printText(os.Stdout, res); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+	fmt.Printf("Mnemonic: %s\n", res.Mnemonic)
+	for _, w := range res.Wallets {
+		fmt.Printf("\nPath:        %s\nAddress:     %s\nPrivate key: %s\nPublic key:  %s\n",
+			w.Path, w.Address, w.PrivateKey, w.PublicKey)
 	}
-}
-
-// printText renders res in the human-readable form. It mirrors the JSON branch
-// above: a failed write to the output stream is reported rather than discarded.
-func printText(w io.Writer, res *Result) error {
-	if _, err := fmt.Fprintf(w, "Mnemonic: %s\n", res.Mnemonic); err != nil {
-		return err
-	}
-	for _, wallet := range res.Wallets {
-		if _, err := fmt.Fprintf(w, "\nPath:        %s\nAddress:     %s\nPrivate key: %s\nPublic key:  %s\n",
-			wallet.Path, wallet.Address, wallet.PrivateKey, wallet.PublicKey); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func generate(mnemonic, passphrase string, bits, count, account int) (*Result, error) {
