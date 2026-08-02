@@ -3,8 +3,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/btcsuite/btcd/btcutil/hdkeychain"
@@ -31,7 +33,7 @@ func main() {
 	var (
 		mnemonic = flag.String("mnemonic", "", "existing BIP-39 mnemonic to derive from (default: generate a new one)")
 		passwd   = flag.String("passphrase", "", "optional BIP-39 passphrase (25th word)")
-		bits     = flag.Int("bits", 128, "mnemonic entropy in bits: 128 (12 words) or 256 (24 words)")
+		bits     = flag.Int("bits", entropyBits12Word, "mnemonic entropy in bits: 128 (12 words) or 256 (24 words)")
 		count    = flag.Int("count", 1, "number of accounts to derive")
 		account  = flag.Int("account", 0, "BIP-44 account index")
 		asJSON   = flag.Bool("json", false, "print output as JSON")
@@ -54,20 +56,37 @@ func main() {
 		return
 	}
 
-	fmt.Printf("Mnemonic: %s\n", res.Mnemonic)
-	for _, w := range res.Wallets {
-		fmt.Printf("\nPath:        %s\nAddress:     %s\nPrivate key: %s\nPublic key:  %s\n",
-			w.Path, w.Address, w.PrivateKey, w.PublicKey)
+	if err := printText(os.Stdout, res); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
 	}
+}
+
+// printText renders res in the human-readable form. It mirrors the JSON branch
+// above: a failed write to the output stream is reported rather than discarded.
+func printText(w io.Writer, res *Result) error {
+	if _, err := fmt.Fprintf(w, "Mnemonic: %s\n", res.Mnemonic); err != nil {
+		return err
+	}
+	for _, wallet := range res.Wallets {
+		if _, err := fmt.Fprintf(w, "\nPath:        %s\nAddress:     %s\nPrivate key: %s\nPublic key:  %s\n",
+			wallet.Path, wallet.Address, wallet.PrivateKey, wallet.PublicKey); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func generate(mnemonic, passphrase string, bits, count, account int) (*Result, error) {
 	if count < 1 {
-		return nil, fmt.Errorf("count must be at least 1")
+		return nil, errors.New("count must be at least 1")
+	}
+	if account < 0 || account >= maxAccountIndex {
+		return nil, fmt.Errorf("account must be between 0 and %d, got %d", maxAccountIndex-1, account)
 	}
 
 	if mnemonic == "" {
-		if bits != 128 && bits != 256 {
+		if bits != entropyBits12Word && bits != entropyBits24Word {
 			return nil, fmt.Errorf("bits must be 128 or 256, got %d", bits)
 		}
 		entropy, err := bip39.NewEntropy(bits)
@@ -79,7 +98,7 @@ func generate(mnemonic, passphrase string, bits, count, account int) (*Result, e
 			return nil, fmt.Errorf("generating mnemonic: %w", err)
 		}
 	} else if !bip39.IsMnemonicValid(mnemonic) {
-		return nil, fmt.Errorf("invalid mnemonic")
+		return nil, errors.New("invalid mnemonic")
 	}
 
 	seed := bip39.NewSeed(mnemonic, passphrase)
@@ -102,7 +121,7 @@ func generate(mnemonic, passphrase string, bits, count, account int) (*Result, e
 	}
 
 	res := &Result{Mnemonic: mnemonic}
-	for i := 0; i < count; i++ {
+	for i := range count {
 		child, err := branch.Derive(uint32(i))
 		if err != nil {
 			return nil, fmt.Errorf("deriving account %d: %w", i, err)
